@@ -2,7 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Cedolini">
@@ -14,12 +14,13 @@
 :root{--bg:#f3f4f6;--card:#fff;--text:#111827;--muted:#6b7280;--accent:#0b6e4f;--line:#e5e7eb;--neg:#b91c1c;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#1b1e25;--text:#f3f4f6;--muted:#9ca3af;--accent:#34d399;--line:#2b2f38;--neg:#f87171}}
 *{box-sizing:border-box}
+html{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%} /* niente pinch né doppio tocco per zoomare */
 html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,system-ui,"Segoe UI",sans-serif}
 body{padding:calc(env(safe-area-inset-top,0px) + 14px) 14px calc(env(safe-area-inset-bottom,0px) + 24px);max-width:560px;margin:0 auto}
 h1{font-size:24px;margin:4px 0 14px}
 .card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:14px;border:1px solid var(--line)}
 .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:0 0 10px}
-input[type=text],select{width:100%;font-size:17px;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);margin-bottom:10px}
+input[type=text],input[type=number],select{width:100%;font-size:17px;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);margin-bottom:10px}
 .row{display:flex;gap:10px}.row>*{flex:1}
 button,label.btn{display:block;width:100%;text-align:center;font-size:17px;font-weight:600;padding:12px;border-radius:10px;border:0;background:var(--accent);color:#fff;cursor:pointer}
 @media (prefers-color-scheme:dark){button,label.btn{color:#052e21}}
@@ -35,7 +36,7 @@ button.sec{background:transparent;color:var(--accent);border:1px solid var(--lin
 .tbl th{font-weight:600;color:var(--muted);font-size:12px;text-align:right;padding:2px 0 6px}
 .tbl td{padding:8px 0;border-top:1px solid var(--line);text-align:right}
 .tbl th:first-child,.tbl td:first-child{text-align:left}
-.neg{color:var(--neg)}
+.neg{color:var(--neg)}.pos{color:var(--accent);font-weight:600}.tbl td .muted{font-size:12px}
 .bar{fill:var(--accent)}.bar.dim{opacity:.4}.bar0{fill:var(--line)}
 .val{font-size:10px;fill:var(--muted)}.mon{font-size:11px;fill:var(--muted)}.mon.selm{fill:var(--text);font-weight:700}
 .axis{stroke:var(--line);stroke-width:1}.bg{cursor:pointer}
@@ -62,9 +63,13 @@ button.sec{background:transparent;color:var(--accent);border:1px solid var(--lin
 
 <div class="card"><h2>Risposta</h2><div id="result"></div></div>
 
+<div class="card"><h2>Confronto</h2><div id="confronto"></div></div>
+
 <div class="card"><h2>Ferie e permessi</h2><div id="ferie"></div></div>
 
 <div class="card"><h2>Netto mese per mese</h2><div id="chart"></div></div>
+
+<div class="card"><h2>Netto anno per anno</h2><div id="years"></div></div>
 
 <div class="card">
   <h2>Impostazioni</h2>
@@ -82,7 +87,7 @@ button.sec{background:transparent;color:var(--accent);border:1px solid var(--lin
   <input id="impfile" type="file" accept=".json,application/json,text/plain" hidden>
   <button class="sec" id="impt" style="margin-top:8px;font-size:14px;padding:8px">Ripristina da testo incollato</button>
 </div>
-<div class="muted" style="text-align:center">v4</div>
+<div class="muted" style="text-align:center">v6</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
@@ -257,6 +262,43 @@ function summarize(data,year,month,divisor){
     missing:MONTHS.map((n,i)=>i+1).filter(m=>!have.has(m))
   };
 }
+// netto totale per ogni anno da quello più vecchio al più recente (null se l'anno non ha cedolini) e mesi caricati
+function yearly(data){
+  if(!data.length)return[];
+  const ys=data.map(d=>d.year),a=Math.min(...ys),b=Math.max(...ys),out=[];
+  for(let y=a;y<=b;y++){const r=data.filter(d=>d.year===y);out.push({year:y,netto:r.length?r2(r.reduce((t,d)=>t+d.netto,0)):null,mesi:new Set(r.map(d=>d.month)).size})}
+  return out;
+}
+// confronto fra un periodo e un altro: righe {label,unit,good,cur,prev,diff,pct}; salta le voci che mancano in uno dei due
+function compareRows(cur,prev){
+  const sum=(a,k)=>{const x=a.filter(d=>typeof d[k]==="number");return x.length?r2(x.reduce((t,d)=>t+d[k],0)):null};
+  const out=[];
+  for(const[label,k,unit,good]of [["Netto","netto","eur",1],["Lordo","lordo","eur",1],["Ore lavorate","ore","h",0],["Ore di straordinario","strOre","h",0]]){
+    const c=sum(cur,k),p=sum(prev,k);
+    if(c===null||p===null)continue;
+    out.push({label,unit,good,cur:c,prev:p,diff:r2(c-p),pct:p!==0?Math.round((c-p)/Math.abs(p)*1000)/10:null});
+  }
+  return out;
+}
+// mese scelto: contro il mese prima e lo stesso mese dell'anno prima; anno intero: contro l'anno prima negli stessi mesi
+function compare(data,year,month){
+  const by=(y,m)=>data.filter(d=>d.year===y&&(m===0||d.month===m));
+  const blocks=[],cur=by(year,month);
+  if(!cur.length)return blocks;
+  if(month){
+    const pm=month===1?[year-1,12]:[year,month-1];
+    for(const[title,y,m]of [["Rispetto al mese prima",pm[0],pm[1]],["Rispetto allo stesso mese dell'anno prima",year-1,month]]){
+      const prev=by(y,m);
+      blocks.push({title,period:cap(MONTHS[m-1])+" "+y,rows:prev.length?compareRows(cur,prev):null});
+    }
+  }else{
+    const prev=by(year-1,0),pms=new Set(prev.map(d=>d.month));
+    const common=[...new Set(cur.map(d=>d.month))].filter(m=>pms.has(m));
+    blocks.push({title:"Rispetto all'anno prima, stessi mesi",period:String(year-1)+(common.length?` · ${common.length} ${common.length===1?"mese":"mesi"} in comune`:""),
+      rows:common.length?compareRows(cur.filter(d=>common.includes(d.month)),prev.filter(d=>common.includes(d.month))):null});
+  }
+  return blocks;
+}
 // totali mensili di un campo per l'anno (12 valori, null se il mese non c'è)
 function monthly(data,year,key="netto"){
   const a=Array(12).fill(null);
@@ -353,6 +395,39 @@ function renderChart(year,month){
   const have=vals.filter(v=>v!==null),tot=r2(have.reduce((a,v)=>a+v,0));
   el.innerHTML=svg+`<div class="muted" style="margin-top:6px">Netto ${year}: ${eur.format(tot)} · media ${eur.format(r2(tot/have.length))} al mese (${have.length} ${have.length===1?"mese":"mesi"}). Tocca una barra per vedere il mese.</div>`;
 }
+const sgn=(v,f)=>(v>0?"+":v<0?"−":"")+f(Math.abs(v));
+function renderCompare(year,month){
+  const el=$("confronto"),B=compare(data,year,month);
+  if(!B.length){el.innerHTML='<div class="muted">Nessun cedolino in questo periodo.</div>';return}
+  el.innerHTML=B.map(b=>{
+    const head=`<div class="muted" style="margin:${b===B[0]?0:12}px 0 6px"><b>${b.title}</b> (${b.period})</div>`;
+    if(!b.rows)return head+'<div class="muted">Nessun cedolino con cui confrontare.</div>';
+    if(!b.rows.length)return head+'<div class="muted">Mancano i dati da confrontare: ricarica i PDF.</div>';
+    const f=r=>r.unit==="eur"?v=>eur.format(v):v=>nf2.format(v)+" h";
+    return head+`<table class="tbl"><tr><th></th><th>Prima</th><th>Differenza</th></tr>`+b.rows.map(r=>{
+      const cls=r.good&&r.diff!==0?(r.diff>0?"pos":"neg"):"";
+      return `<tr><td>${r.label}</td><td>${f(r)(r.prev)}</td><td><span class="${cls}">${sgn(r.diff,f(r))}</span>${r.pct!==null?`<br><span class="muted">${sgn(r.pct,v=>v.toFixed(1).replace(".",",")+"%")}</span>`:""}</td></tr>`;
+    }).join("")+"</table>";
+  }).join("");
+}
+function renderYears(year){
+  const el=$("years"),Y=yearly(data),max=Math.max(0,...Y.map(y=>y.netto||0));
+  if(!max){el.innerHTML='<div class="muted">Ancora nessun dato.</div>';return}
+  const W=360,H=190,base=140,top=24,n=Math.max(Y.length,4),slot=W/n,bw=Math.min(40,slot*.6),off=(W-slot*Y.length)/2;
+  let svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Netto anno per anno" style="width:100%;height:auto;display:block"><line x1="0" y1="${base}" x2="${W}" y2="${base}" class="axis"/>`;
+  Y.forEach((y,i)=>{
+    const cx=off+i*slot+slot/2;
+    if(y.netto===null)svg+=`<rect x="${cx-bw/2}" y="${base-2}" width="${bw}" height="2" class="bar0"/>`;
+    else{
+      const h=Math.max(2,y.netto/max*(base-top)),t=base-h;
+      svg+=`<g data-y="${y.year}" class="bg"><rect x="${cx-slot/2}" y="0" width="${slot}" height="${H}" fill="transparent"/><rect x="${cx-bw/2}" y="${t}" width="${bw}" height="${h}" rx="3" class="bar${Y.length>1&&y.year!==year?" dim":""}"/><text x="${cx}" y="${t-4}" text-anchor="middle" class="val">${kfmt(y.netto)}</text></g>`;
+    }
+    svg+=`<text x="${cx}" y="${base+16}" text-anchor="middle" class="mon${y.year===year?" selm":""}">${y.year}</text><text x="${cx}" y="${base+30}" text-anchor="middle" class="val">${y.mesi}/12</text>`;
+  });
+  svg+="</svg>";
+  const tot=r2(Y.reduce((a,y)=>a+(y.netto||0),0));
+  el.innerHTML=svg+`<div class="muted" style="margin-top:6px">Netto totale di ogni anno: ${eur.format(tot)} in tutto. Sotto ogni anno i mesi caricati (es. 4/12): un anno incompleto è più basso. Tocca una barra per vedere l'anno.</div>`;
+}
 function render(){
   fillSelects();
   const month=+$("month").value,year=+$("year").value;
@@ -389,7 +464,7 @@ function render(){
     if(S.badTotals.length)h+=`<div class="muted" style="margin-top:8px">⚠︎ In ${S.badTotals.map(d=>cap(MONTHS[d.month-1])).join(", ")} lordo − trattenute ≠ netto: controlla il cedolino.</div>`;
     r.innerHTML=h;
   }
-  renderFerie(S);renderChart(year,month);
+  renderFerie(S);renderChart(year,month);renderYears(year);renderCompare(year,month);
   $("count").textContent=data.length;
   const sorted=[...data].map((d,i)=>({d,i})).sort((a,b)=>b.d.year-a.d.year||b.d.month-a.d.month);
   const lh=sorted.map(({d,i})=>`<div class="item"><span>${cap(MONTHS[d.month-1])} ${d.year}<br><span class="muted">netto ${eur.format(d.netto)}${d.ore?" · "+nf2.format(d.ore)+" h":""}</span></span><button data-del="${i}">Elimina</button></div>`).join("")||'<div class="muted">Ancora nessun cedolino.</div>';
@@ -411,6 +486,10 @@ $("q").addEventListener("input",()=>{
 });
 $("month").addEventListener("change",render);
 $("year").addEventListener("change",render);
+$("years").addEventListener("click",e=>{
+  const g=e.target.closest&&e.target.closest("[data-y]");if(!g)return;
+  $("year").value=g.dataset.y;render();
+});
 $("chart").addEventListener("click",e=>{
   const g=e.target.closest&&e.target.closest("[data-m]");if(!g)return;
   const m=+g.dataset.m;$("month").value=String(+$("month").value===m?0:m);render();
@@ -490,6 +569,9 @@ $("impfile").addEventListener("change",async e=>{
   try{importBackup(await f.text())}catch(err){alert("Impossibile leggere il file.")}
 });
 $("impt").addEventListener("click",()=>{const t=prompt("Incolla qui il backup:");if(t)importBackup(t)});
+
+["gesturestart","gesturechange","gestureend"].forEach(t=>document.addEventListener(t,e=>e.preventDefault()));
+document.addEventListener("touchmove",e=>{if(e.touches.length>1)e.preventDefault()},{passive:false});
 
 render();
 if("serviceWorker"in navigator)navigator.serviceWorker.register("./sw.js").catch(()=>{});
